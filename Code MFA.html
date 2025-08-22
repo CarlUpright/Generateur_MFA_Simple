@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Générateur MFA</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            padding: 50px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background-color: white;
+            padding: 40px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            max-width: 400px;
+            margin: 0 auto;
+        }
+        .code {
+            font-size: 48px;
+            font-weight: bold;
+            color: #333;
+            margin: 20px 0;
+            font-family: monospace;
+            letter-spacing: 5px;
+        }
+        .timer {
+            font-size: 18px;
+            color: #666;
+            margin: 20px 0;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 16px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 10px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        .footer {
+            margin-top: 50px;
+            font-size: 14px;
+            color: #666;
+            line-height: 1.5;
+            padding: 20px;
+            background-color: #fffacd;
+            border-radius: 5px;
+            border: 1px solid #f0e68c;
+        }
+        .secret-key {
+            margin-top: 30px;
+            font-size: 12px;
+            color: #999;
+            word-break: break-all;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Code MFA</h1>
+        <div class="code" id="totpCode">------</div>
+        <button onclick="copyCode()">Copier</button>
+        <div class="timer" id="timer">Temps restant: --s</div>
+        
+        <div class="secret-key">
+            Clé secrète: <span id="secretDisplay"></span>
+        </div>
+    </div>
+
+    <div class="footer">
+        Ce fichier est une alternative au cellulaire et ne devrait pas être partagé avec quiconque. Le cégep n'est pas responsable si ce fichier tombe entre mauvaises mains.<br><br>
+        En cas de problème, écrire à octopus@cegepthetford.ca
+    </div>
+
+    <script>
+        // REMPLACEZ CETTE CLÉ PAR VOTRE CLÉ MFA SECRÈTE
+        const SECRET_KEY = 'AAAAAAAAA'; // Exemple - remplacez par votre vraie clé
+        
+        document.getElementById('secretDisplay').textContent = SECRET_KEY;
+
+        // Fonction pour convertir base32 en bytes
+        function base32ToBytes(base32) {
+            const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+            let bits = '';
+            
+            for (let i = 0; i < base32.length; i++) {
+                const char = base32.charAt(i).toUpperCase();
+                const index = alphabet.indexOf(char);
+                if (index === -1) continue;
+                bits += index.toString(2).padStart(5, '0');
+            }
+            
+            const bytes = [];
+            for (let i = 0; i < bits.length; i += 8) {
+                if (i + 8 <= bits.length) {
+                    bytes.push(parseInt(bits.substr(i, 8), 2));
+                }
+            }
+            
+            return new Uint8Array(bytes);
+        }
+
+        // Fonction HMAC-SHA1 simplifiée
+        async function hmacSha1(key, message) {
+            const cryptoKey = await crypto.subtle.importKey(
+                'raw',
+                key,
+                { name: 'HMAC', hash: 'SHA-1' },
+                false,
+                ['sign']
+            );
+            
+            const signature = await crypto.subtle.sign('HMAC', cryptoKey, message);
+            return new Uint8Array(signature);
+        }
+
+        // Génération du code TOTP
+        async function generateTOTP(secret, timeStep = 30) {
+            const time = Math.floor(Date.now() / 1000);
+            const counter = Math.floor(time / timeStep);
+            
+            // Convertir le compteur en bytes (8 bytes, big-endian)
+            const counterBytes = new ArrayBuffer(8);
+            const counterView = new DataView(counterBytes);
+            counterView.setUint32(4, counter, false);
+            
+            const secretBytes = base32ToBytes(secret);
+            const hash = await hmacSha1(secretBytes, new Uint8Array(counterBytes));
+            
+            // Extraction dynamique (RFC 4226)
+            const offset = hash[hash.length - 1] & 0x0f;
+            const binary = 
+                ((hash[offset] & 0x7f) << 24) |
+                ((hash[offset + 1] & 0xff) << 16) |
+                ((hash[offset + 2] & 0xff) << 8) |
+                (hash[offset + 3] & 0xff);
+            
+            const otp = (binary % 1000000).toString().padStart(6, '0');
+            return otp;
+        }
+
+        // Mise à jour du code et du timer
+        async function updateCode() {
+            try {
+                const code = await generateTOTP(SECRET_KEY);
+                document.getElementById('totpCode').textContent = code;
+                
+                const now = Math.floor(Date.now() / 1000);
+                const remaining = 30 - (now % 30);
+                document.getElementById('timer').textContent = `Temps restant: ${remaining}s`;
+            } catch (error) {
+                document.getElementById('totpCode').textContent = 'ERREUR';
+                console.error('Erreur de génération:', error);
+            }
+        }
+
+        // Fonction de copie
+        function copyCode() {
+            const code = document.getElementById('totpCode').textContent;
+            if (code !== '------' && code !== 'ERREUR') {
+                navigator.clipboard.writeText(code).then(() => {
+                    const button = event.target;
+                    const originalText = button.textContent;
+                    button.textContent = 'Copié!';
+                    button.style.backgroundColor = '#28a745';
+                    
+                    setTimeout(() => {
+                        button.textContent = originalText;
+                        button.style.backgroundColor = '#007bff';
+                    }, 1000);
+                });
+            }
+        }
+
+        // Initialisation
+        updateCode();
+        setInterval(updateCode, 1000);
+    </script>
+</body>
+</html>
